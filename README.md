@@ -29,7 +29,22 @@ For NWL23, the runner uses [NASPA Rules V.A, V.B and V.G](https://www.scrabblepl
 
 Each GCG records the loaded GADDAG, player settings, and actual Quackle search effort by turn. The opponent uses the unmodified Championship Player candidate policy and its 66-second budget with Quackle's recommended performance worker count. The budget is not a minimum: Quackle returns early if it finishes its built-in candidate/iteration policy. Search notes count completed Monte Carlo candidate playouts (including pre-endgame's initial simulations), initial and simulated midgame candidates, pre-endgame candidate/rack cases, endgame candidates, and committed endgame plies. `max_simulation_plies=1001` is Quackle's play-to-completion horizon, not a count of played turns. The batch prints the average point spread (engine score minus Quackle score).
 
-## Watch a live match
+## Play in Quackle's native Qt app
+
+After building the audited NWL23 GADDAG as above, apply the native GUI patch on top of `quackle-audit.patch` and build the Qt 5 app (including Qt Widgets):
+
+```sh
+patch -d ../quackle -p1 < quackle-native.patch
+cmake -S ../quackle/quacker -B ../quackle/build-qt -DCMAKE_BUILD_TYPE=Release -DQT_VERSION=5
+cmake --build ../quackle/build-qt --target Quackle -j4
+bash play-quackle.sh
+```
+
+On the VM display, the launcher opens Quackle and automatically starts a fresh Independent Engine vs. Championship Player game. No clicks are needed. It uses the official Scrabble board, NASPA endgame scoring, NWL23 with a required matching GADDAG, and Championship Player's 66-second budget with its recommended performance workers. The launcher holds the same exclusive match lock as the headless runner. Use **Game → Save As…** to keep a GCG from the app; Championship Player timing and search counts are printed to the terminal. Close Quackle before starting another match.
+
+The adapter runs the independent executable once per turn using the same board/rack/unseen protocol and the same 12-sample setting as the benchmark. The executable's sampling RNG restarts each turn rather than carrying state across a match. Quackle validates the submitted move and score and stops on an error; it does not suggest or substitute a move for the engine.
+
+## Watch a live match in a browser
 
 From this repository, run `make watch` and open http://127.0.0.1:8765/ on the VM. This starts one audited game on the first unused live-game seed (starting at 4), with a brief pause between moves so the board is easy to follow. To choose a specific seed or port, run `make watch WATCH_ARGS="--seed 12 --port 8766"`. The browser remains on the final score until the server is stopped. Game records and the latest spectator frame are saved under `games/live/`. Spectator data goes only to the loopback server, not into the engine's move protocol.
 

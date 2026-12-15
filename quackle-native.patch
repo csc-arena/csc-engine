@@ -1,0 +1,418 @@
+--- a/quacker/CMakeLists.txt
++++ b/quacker/CMakeLists.txt
+@@ -62,6 +62,7 @@
+ 	graphicalboard.cpp
+ 	graphicalreporter.cpp
+ 	history.cpp
++	independentplayer.cpp
+ 	letterbox.cpp
+ 	letterboxsettings.cpp
+ 	lexicondialog.cpp
+@@ -79,6 +80,7 @@
+ 	simviewer.cpp
+ 	view.cpp
+ 	widgetfactory.cpp
++	../test/trademarkedboards.cpp
+ )
+ 
+ set(QUACKLE_HEADERS
+@@ -95,6 +97,7 @@
+ 	graphicalboard.h
+ 	graphicalreporter.h
+ 	history.h
++	independentplayer.h
+ 	letterbox.h
+ 	letterboxsettings.h
+ 	lexicondialog.h
+--- a/quacker/settings.cpp
++++ b/quacker/settings.cpp
+@@ -42,7 +42,9 @@
+ #include "boardsetupdialog.h"
+ #include "customqsettings.h"
+ #include "graphicalboard.h"
++#include "independentplayer.h"
+ #include "lexicondialog.h"
++#include "test/trademarkedboards.h"
+ 
+ using namespace std;
+ 
+@@ -238,7 +240,10 @@
+ void Settings::preInitialize()
+ {
+ 	// load computer players
+-	QUACKLE_DATAMANAGER->setComputerPlayers(Quackle::ComputerPlayerCollection::fullCollection());
++	auto players = Quackle::ComputerPlayerCollection::fullCollection();
++	if (!qEnvironmentVariableIsEmpty("QUACKLE_INDEPENDENT_ENGINE"))
++		players.addPlayer(new IndependentPlayer);
++	QUACKLE_DATAMANAGER->setComputerPlayers(players);
+ }
+ 
+ void Settings::initialize()
+@@ -249,15 +254,21 @@
+ 	QUACKLE_DATAMANAGER->setUserDataDirectory(m_userDataDir.toStdString());
+ 
+ 	QString lexiconName = settings.value("quackle/settings/lexicon-name", QString("nwl23")).toString();
++	const bool nativeMatch = qEnvironmentVariableIsSet("QUACKLE_NATIVE_MATCH");
++	if (nativeMatch)
++		lexiconName = "nwl23";
+ 
+ 	// Handle Collins update.
+ 	if (lexiconName == "cswfeb07" || lexiconName == "cswapr07")
+ 		lexiconName = "csw07";
+ 
+ 	setQuackleToUseLexiconName(lexiconName);
+-	setQuackleToUseAlphabetName(settings.value("quackle/settings/alphabet-name", QString("english")).toString());
++	setQuackleToUseAlphabetName(
++		nativeMatch ? QString("english") : settings.value("quackle/settings/alphabet-name", QString("english")).toString());
+ 	setQuackleToUseThemeName(settings.value("quackle/settings/theme-name", QString("traditional")).toString());
+ 	setQuackleToUseBoardName(settings.value("quackle/settings/board-name", QString("")).toString());
++	if (nativeMatch)
++		QUACKLE_DATAMANAGER->setBoardParameters(new ScrabbleBoard);
+ }
+ 
+ void Settings::setGaddagLabel()
+--- a/quacker/quacker.cpp
++++ b/quacker/quacker.cpp
+@@ -40,6 +40,7 @@
+ #include "geometry.h"
+ #include "graphicalreporter.h"
+ #include "history.h"
++#include "independentplayer.h"
+ #include "lister.h"
+ #include "letterbox.h"
+ #include "lexiconparameters.h"
+@@ -163,6 +164,31 @@
+ 
+ void TopLevel::introduceToUser()
+ {
++	if (qEnvironmentVariableIsSet("QUACKLE_NATIVE_MATCH"))
++	{
++		const auto *lexicon = QUACKLE_LEXICON_PARAMETERS;
++		if (!lexicon->hasDawg() || !lexicon->hasGaddag() || lexicon->lexiconName() != "nwl23")
++		{
++			QMessageBox::critical(this, tr("Native match - Quackle"), tr("NWL23 and its matching GADDAG must be loaded."));
++			return;
++		}
++		Quackle::PlayerList players;
++		for (const auto &player : QUACKLE_COMPUTER_PLAYERS)
++		{
++			if (player.id() == IndependentPlayer::playerId || player.id() == 2006)
++				players.push_back(player);
++		}
++		if (players.size() != 2)
++		{
++			QMessageBox::critical(
++				this, tr("Native match - Quackle"), tr("The Independent Engine and Championship Player must both be available."));
++			return;
++		}
++		qInfo("NWL23 GADDAG loaded: %zu nodes, lexicon hash %s", lexicon->gaddagNodeCount(), lexicon->hashString(false).c_str());
++		initializeGame(&players);
++		return;
++	}
++
+ 	CustomQSettings settings;
+ 	QString statusText = QString::fromUtf8(QUACKLE_LEXICON_PARAMETERS->copyrightString().c_str());
+ 	if (statusText.isEmpty())
+@@ -990,13 +1016,19 @@
+ 		return;
+ 	QString name;
+ 	QString rack;
++	QString error;
+ 	for (QList<OppoThread *>::iterator it = m_otherOppoThreads.begin(); it != m_otherOppoThreads.end();)
+ 	{
+ 		if ((*it)->isFinished())
+ 		{
+ 			removeProgressIndicator(*it);
+ 
+-			m_game->currentPosition().setMoves((*it)->moves());
++			if (!(*it)->error().isEmpty())
++			{
++				error = (*it)->error();
++			}
++			else
++				m_game->currentPosition().setMoves((*it)->moves());
+ 			name = QuackleIO::Util::uvStringToQString((*it)->player()->name());
+ 			rack = QuackleIO::Util::letterStringToQString((*it)->position().currentPlayer().rack().tiles());
+ 
+@@ -1012,6 +1044,12 @@
+ 		}
+ 	}
+ 
++	if (!error.isEmpty())
++	{
++		QMessageBox::critical(this, tr("Computer player - Quackle"), error);
++		return;
++	}
++
+ 	kibitzFinished();
+ 
+ 	statusMessage(tr("Showing %1's choices from %2.").arg(name).arg(rack));
+@@ -1567,7 +1605,15 @@
+ 	connect(thread, SIGNAL(fractionDone(double, OppoThread *)), this, SLOT(playerFractionDone(double, OppoThread *)));
+ 	thread->setPosition(m_game->currentPosition());
+ 
+-	thread->setPlayer(m_game->currentPosition().playerOnTurn().computerPlayer()->clone());
++	auto *player = m_game->currentPosition().playerOnTurn().computerPlayer();
++	auto *clone = player->clone();
++	if (qEnvironmentVariableIsSet("QUACKLE_NATIVE_MATCH") && player->id() == 2006)
++	{
++		clone->setThreadCount(Quackle::Simulator::recommendedThreadCount(Quackle::ThreadQoS::Performance), Quackle::ThreadQoS::Performance);
++		if (m_game->history().size() <= 2)
++			qInfo("Championship Player: %d seconds, %zu performance workers", clone->parameters().secondsPerTurn, clone->threadCount());
++	}
++	thread->setPlayer(clone);
+ 	thread->findBestMoves(1);
+ }
+ 
+@@ -1597,6 +1643,7 @@
+ 		return;
+ 
+ 	Quackle::MoveList moves;
++	QString error;
+ 
+ 	for (QList<OppoThread *>::iterator it = m_oppoThreads.begin(); it != m_oppoThreads.end();)
+ 	{
+@@ -1607,6 +1654,7 @@
+ 			if ((*it)->position().playerOnTurn().positionallyEqual(m_game->currentPosition().playerOnTurn()))
+ 			{
+ 				moves = (*it)->moves();
++				error = (*it)->error();
+ 			}
+ 			else
+ 			{
+@@ -1628,6 +1676,13 @@
+ 		}
+ 	}
+ 
++	if (!error.isEmpty())
++	{
++		pause(true);
++		QMessageBox::critical(this, tr("Match stopped - Quackle"), error);
++		return;
++	}
++
+ 	if (moves.empty())
+ 	{
+ 		UVcout << "compy moves are empty" << endl;
+@@ -1641,7 +1696,10 @@
+ 
+ 	if (!m_game->currentPosition().gameOver() && isPlayerOnTurnComputer())
+ 	{
+-		QTimer::singleShot(0, this, SLOT(advanceGame()));
++		QTimer::singleShot(qEnvironmentVariableIsSet("QUACKLE_NATIVE_MATCH") ? 1800 : 0, this, [this] {
++			if (!m_game->currentPosition().gameOver() && isPlayerOnTurnComputer() && m_oppoThreads.empty())
++				advanceGame();
++		});
+ 		return;
+ 	}
+ }
+--- a/quacker/oppothread.cpp
++++ b/quacker/oppothread.cpp
+@@ -18,7 +18,12 @@
+ 
+ #include <QtGui>
+ 
++#include <exception>
++
++#include <QElapsedTimer>
++
+ #include <computerplayer.h>
++#include <searchaudit.h>
+ #include <uv.h>
+ 
+ #include "oppothread.h"
+@@ -61,7 +66,27 @@
+ 
+ 	m_player->setPosition(m_position);
+ 	m_player->setDispatch(m_dispatch);
+-	m_moves = m_player->moves(m_nmoves);
++	try
++	{
++		const bool audit = m_player->id() == 2006 && qEnvironmentVariableIsSet("QUACKLE_NATIVE_MATCH");
++		if (audit)
++		{
++			Quackle::searchAudit = {};
++			QElapsedTimer timer;
++			timer.start();
++			m_moves = m_player->moves(m_nmoves);
++			const auto &effort = Quackle::searchAudit;
++			qInfo("Championship turn=%d wall_ms=%lld simulations=%d preendgame_cases=%d endgame_plies=%llu", m_position.turnNumber(),
++				static_cast<long long>(timer.elapsed()), effort.simulations, effort.preendgameCases,
++				static_cast<unsigned long long>(effort.endgamePlies));
++		}
++		else
++			m_moves = m_player->moves(m_nmoves);
++	}
++	catch (const std::exception &error)
++	{
++		m_error = QString::fromUtf8(error.what());
++	}
+ }
+ 
+ void OppoThread::signalFractionDone(double fraction)
+@@ -94,6 +119,7 @@
+ 	}
+ 
+ 	m_dispatch->setShouldAbort(false);
++	m_error.clear();
+ 	m_nmoves = nmoves;
+ 	start(HighPriority);
+ }
+--- a/quacker/oppothread.h
++++ b/quacker/oppothread.h
+@@ -65,6 +65,7 @@
+ 	void abort();
+ 
+ 	const Quackle::MoveList &moves() const;
++	const QString &error() const { return m_error; }
+ 
+ protected:
+ 	void run() override;
+@@ -78,6 +79,7 @@
+ private:
+ 	Quackle::GamePosition m_position;
+ 	Quackle::MoveList m_moves;
++	QString m_error;
+ 	int m_nmoves;
+ 	Quackle::ComputerPlayer *m_player;
+ 
+--- /dev/null
++++ b/quacker/independentplayer.cpp
+@@ -0,0 +1,113 @@
++#include <algorithm>
++#include <sstream>
++#include <stdexcept>
++
++#include <QFileInfo>
++#include <QProcess>
++
++#include <alphabetparameters.h>
++#include <datamanager.h>
++#include <lexiconparameters.h>
++
++#include "independentplayer.h"
++
++using namespace Quackle;
++
++IndependentPlayer::IndependentPlayer()
++{
++	m_id = playerId;
++	m_name = MARK_UV("Independent Engine");
++}
++
++Move IndependentPlayer::move()
++{
++	auto &position = m_position;
++	const auto &board = position.board();
++	const auto *alphabet = QUACKLE_ALPHABET_PARAMETERS;
++	const auto *lexicon = QUACKLE_LEXICON_PARAMETERS;
++	if (board.width() != 15 || board.height() != 15 || lexicon->lexiconName() != "nwl23" || !lexicon->hasGaddag())
++		throw std::runtime_error("Independent Engine requires the 15x15 Scrabble board and NWL23 with its GADDAG.");
++
++	auto unseen = alphabet->userVisible(position.unseenBag().tiles());
++	std::sort(unseen.begin(), unseen.end());
++	std::ostringstream state;
++	state << position.bag().size() << ' ' << alphabet->userVisible(position.currentPlayer().rack().tiles()) << ' '
++		  << (unseen.empty() ? "-" : unseen) << '\n';
++	for (int row = 0; row < 15; ++row)
++	{
++		for (int col = 0; col < 15; ++col)
++		{
++			const auto code = board.letter(row, col);
++			if (!alphabet->isSomeLetter(code))
++				state << '.';
++			else
++				state << char((board.isBlank(row, col) ? 'a' : 'A') + alphabet->clearBlankness(code) - QUACKLE_FIRST_LETTER);
++		}
++		state << '\n';
++	}
++
++	const QString program = qEnvironmentVariable("QUACKLE_INDEPENDENT_ENGINE");
++	const QString words = qEnvironmentVariable("QUACKLE_INDEPENDENT_WORDS");
++	if (!QFileInfo(program).isExecutable() || !QFileInfo(words).isReadable())
++		throw std::runtime_error("Independent Engine executable or NWL23 word list is missing.");
++
++	QProcess process;
++	process.start(program, { words, "12" });
++	if (!process.waitForStarted())
++		throw std::runtime_error("Cannot start Independent Engine: " + process.errorString().toStdString());
++	const auto input = QByteArray::fromStdString(state.str());
++	if (process.write(input) != input.size())
++		throw std::runtime_error("Cannot send the position to Independent Engine.");
++	process.closeWriteChannel();
++	if (!process.waitForFinished(60000))
++	{
++		process.kill();
++		process.waitForFinished();
++		throw std::runtime_error("Independent Engine did not finish: " + process.errorString().toStdString());
++	}
++	if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
++		throw std::runtime_error("Independent Engine failed: " + process.readAllStandardError().toStdString());
++
++	std::istringstream reply(process.readAllStandardOutput().toStdString());
++	char action, direction;
++	int row, col, score;
++	std::string raw, extra;
++	if (!(reply >> action >> row >> col >> direction >> raw >> score) || reply >> extra)
++		throw std::runtime_error("Independent Engine returned a malformed move.");
++
++	Move result = Move::createPassMove();
++	if (action == 'M' || action == 'X')
++	{
++		const bool across = direction == 'H';
++		if (action == 'M'
++			&& ((!across && direction != 'V') || row < 0 || col < 0 || row >= 15 || col >= 15
++				|| raw.size() > static_cast<size_t>(15 - (across ? col : row))))
++			throw std::runtime_error("Independent Engine returned an out-of-bounds placement.");
++		if (action == 'X' && raw.size() > 7)
++			throw std::runtime_error("Independent Engine returned an oversized exchange.");
++
++		LetterString tiles;
++		for (const char c : raw)
++		{
++			if (c == '.' && action == 'M')
++				tiles += QUACKLE_PLAYED_THRU_MARK;
++			else if (c == '?' && action == 'X')
++				tiles += QUACKLE_BLANK_MARK;
++			else if (c >= 'A' && c <= 'Z')
++				tiles += c - 'A' + QUACKLE_FIRST_LETTER;
++			else if (c >= 'a' && c <= 'z' && action == 'M')
++				tiles += alphabet->setBlankness(c - 'a' + QUACKLE_FIRST_LETTER);
++			else
++				throw std::runtime_error("Independent Engine returned an invalid tile.");
++		}
++		result = action == 'X' ? Move::createExchangeMove(tiles, false) : Move::createPlaceMove(row, col, across, tiles);
++	}
++	else if (action != 'P' || raw != "-")
++		throw std::runtime_error("Independent Engine returned an unknown move.");
++
++	result.score = score;
++	const int flags = position.validateMove(result);
++	if (flags || position.calculateScore(result) != score)
++		throw std::runtime_error("Independent Engine submitted an illegal or mis-scored move: " + result.toString());
++	return result;
++}
+--- /dev/null
++++ b/quacker/independentplayer.h
+@@ -0,0 +1,21 @@
++#ifndef QUACKER_INDEPENDENTPLAYER_H
++#define QUACKER_INDEPENDENTPLAYER_H
++
++#include <computerplayer.h>
++#include <game.h>
++
++class IndependentPlayer : public Quackle::ComputerPlayer
++{
++public:
++	static constexpr int playerId = 9295;
++	IndependentPlayer();
++	ComputerPlayer *clone() override { return new IndependentPlayer; }
++	bool isUserVisible() const override { return true; }
++	void setPosition(const Quackle::GamePosition &position) override { m_position = position; }
++	Quackle::Move move() override;
++
++private:
++	Quackle::GamePosition m_position;
++};
++
++#endif
