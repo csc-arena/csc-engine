@@ -29,21 +29,45 @@ int main() {
     position.incrementTurn();
     assert(position.gameOver());
     std::ostringstream log;
-    assert((finishGame(position, turnScores, log) == std::array{438, 411}));
-    assert(log.str() == ">Quackle: (T) +2 411\n>Engine: T (T) -1 438\n");
+    assert((finishGame(position, turnScores, 0, log) == std::array{439, 411}));
+    assert(log.str() == ">Quackle: (T) +2 411\n");
 
     players[1].setScore(turnScores[1]);
     GamePosition passedOut(players);
     passedOut.setCurrentPlayer(1);
     passedOut.setBag(Bag(LetterString{}));
-    passedOut.makeMove(move, false);
     for (int n = 0; n < 6; ++n) {
         passedOut.setMoveMade(Move::createPassMove());
         passedOut.incrementTurn();
     }
     assert(passedOut.gameOver());
     log.str("");
-    assert((finishGame(passedOut, turnScores, log) == std::array{438, 408}));
+    assert((finishGame(passedOut, turnScores, 0, log) == std::array{438, 408}));
     assert(log.str() == ">Engine: T (T) -1 438\n>Quackle: A (A) -1 408\n");
+    log.str("");
+    assert((finishGame(passedOut, turnScores, 1, log) == std::array{438, 408}));
+    assert(log.str() == ">Quackle: T (T) -1 438\n>Engine: A (A) -1 408\n");
+
+    GamePosition streak(players);
+    streak.setCurrentPlayer(1);
+    const auto blank = QUACKLE_ALPHABET_PARAMETERS->setBlankness(a);
+    auto zeroPointPlacement = Move::createPlaceMove(7, 7, true, LetterString(2, blank));
+    streak.setPlayerRack(0, Rack(LetterString(2, QUACKLE_BLANK_MARK)), false);
+    for (int n = 0; n < 5; ++n) {
+        streak.setMoveMade(Move::createPassMove());
+        streak.incrementTurn();
+    }
+    assert(streak.currentPlayer().id() == 0 && streak.calculateScore(zeroPointPlacement) == 0);
+    streak.setMoveMade(zeroPointPlacement);
+    streak.incrementTurn();
+    assert(!streak.gameOver());
+    for (int n = 0; n < 5; ++n) {
+        streak.setMoveMade(Move::createExchangeMove(played, false));
+        streak.incrementTurn();
+    }
+    assert(!streak.gameOver());
+    streak.setMoveMade(Move::createChallengedPhoney(7, 7, true, played));
+    streak.incrementTurn();
+    assert(streak.gameOver());
     std::cout << "Referee rack adjustment tests passed\n";
 }

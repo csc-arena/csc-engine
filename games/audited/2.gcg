@@ -1,0 +1,37 @@
+#character-encoding UTF-8
+#player1 Quackle Championship Player
+#player2 Engine Independent Engine
+#description nwl23; seed 2; NASPA rules
+#note Quackle player=TorontoPlayer id=2006 budget_s=66 threads=7 qos=performance gaddag=loaded gaddag_nodes=4663379 lexicon_hash=155a50a1a6508393601760e6971987ed
+>Engine: ADEGKOO 8E GOOK +18 18
+#note Quackle search turn=2 phase=midgame bag=82 wall_ms=871 simulations=1848 midgame_candidates=14 simulated_candidates=14 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: AACDEIO 9D CODEIA +26 26
+>Engine: ADEEFTT 10H DEFEAT +28 46
+#note Quackle search turn=4 phase=midgame bag=70 wall_ms=717 simulations=1254 midgame_candidates=5 simulated_candidates=5 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: AAINRSU 11B ANURIAS +73 99
+>Engine: AEGHOTU 10B HO +28 74
+#note Quackle search turn=6 phase=midgame bag=61 wall_ms=1012 simulations=2046 midgame_candidates=14 simulated_candidates=14 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: AEJLMOR A6 MAJOR +48 147
+>Engine: ADEGITU 11J ADIEU +27 101
+#note Quackle search turn=8 phase=midgame bag=51 wall_ms=724 simulations=2046 midgame_candidates=14 simulated_candidates=14 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: EEIILSZ O11 SEIZE +52 199
+>Engine: AGGINTT B5 GIG +16 117
+#note Quackle search turn=10 phase=midgame bag=43 wall_ms=1044 simulations=2442 midgame_candidates=14 simulated_candidates=14 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: ILLOQSW B10 ..LLOW +24 223
+>Engine: AADENTT 15H ANTEDAT. +83 200
+#note Quackle search turn=12 phase=midgame bag=32 wall_ms=1065 simulations=2244 midgame_candidates=14 simulated_candidates=14 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: EIOPQST 13N Q. +11 234
+>Engine: EMNNPRY 12A Y.EM +37 237
+#note Quackle search turn=14 phase=midgame bag=28 wall_ms=141 simulations=264 midgame_candidates=2 simulated_candidates=2 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: EEIOPST C1 POETISE +83 317
+>Engine: NNPRRVY 2B P.RNY +36 273
+#note Quackle search turn=16 phase=midgame bag=17 wall_ms=1107 simulations=1584 midgame_candidates=12 simulated_candidates=12 max_simulation_plies=3 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: ?ABHRRT M3 BiRTHRA.. +86 403
+>Engine: INNRTVV J10 ..V +9 282
+#note Quackle search turn=18 phase=midgame bag=9 wall_ms=1655 simulations=1650 midgame_candidates=11 simulated_candidates=11 max_simulation_plies=1001 preendgame_cases=0 endgame_candidates=0 endgame_plies=0
+>Quackle: ?BCFLUX 8L B.UX +48 451
+>Engine: INNORTV 4J VIR.ON +18 300
+#note Quackle search turn=20 phase=preendgame bag=1 wall_ms=3608 simulations=1848 midgame_candidates=28 simulated_candidates=28 max_simulation_plies=1001 preendgame_cases=105 endgame_candidates=4360 endgame_plies=26815
+>Quackle: ?CEFILW 13H CLEW +20 471
+>Engine: EILNSTU 6F LUTENIS. +62 362
+>Engine: (?FIN) +12 374

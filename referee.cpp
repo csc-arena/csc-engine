@@ -1,13 +1,16 @@
 #include "datamanager.h"
 #include "game.h"
 #include "lexiconparameters.h"
+#include "preendgame.h"
 #include "resolvent.h"
+#include "searchaudit.h"
 #include "strategyparameters.h"
 #include "test/trademarkedboards.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -84,22 +87,38 @@ class NullOutput : public std::streambuf {
     int overflow(int ch) override { return traits_type::not_eof(ch); }
 };
 
-Move opponentMove(TorontoPlayer &champion, const GamePosition &position) {
+Move opponentMove(TorontoPlayer &champion, const GamePosition &position, int turn, std::ostream &log) {
     NullOutput sink;
     struct RestoreOutput {
         std::streambuf *previous;
         ~RestoreOutput() { std::cout.rdbuf(previous); }
     } restore{std::cout.rdbuf(&sink)};
+    searchAudit = {};
+    const auto start = std::chrono::steady_clock::now();
     champion.setPosition(position);
-    return champion.move();
+    auto move = champion.move();
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    const int bag = position.bag().size();
+    const char *phase = bag == 0 ? "endgame" :
+        bag <= Preendgame::maximumTilesInBagToEngage() ? "preendgame" : "midgame";
+    log << "#note Quackle search turn=" << turn << " phase=" << phase << " bag=" << bag
+        << " wall_ms=" << milliseconds << " simulations=" << searchAudit.simulations
+        << " midgame_candidates=" << searchAudit.midgameCandidates
+        << " simulated_candidates=" << searchAudit.simulatedCandidates
+        << " max_simulation_plies=" << searchAudit.maxPlies
+        << " preendgame_cases=" << searchAudit.preendgameCases
+        << " endgame_candidates=" << searchAudit.endgameCandidates
+        << " endgame_plies=" << searchAudit.endgamePlies << std::endl;
+    return move;
 }
 
-const char *nickname(int id) {
-    return id == 0 ? "Engine" : "Quackle";
+const char *nickname(int id, int engineId) {
+    return id == engineId ? "Engine" : "Quackle";
 }
 
 std::array<int, 2> finishGame(const GamePosition &position, const std::array<int, 2> &turnScores,
-                              std::ostream &log) {
+                              int engineId, std::ostream &log) {
     const int lastPlayer = position.currentPlayer().id();
     const auto &lastMove = position.moveMade();
     const bool playedOut = position.bag().empty() && position.currentPlayer().rack().empty();
@@ -108,18 +127,16 @@ std::array<int, 2> finishGame(const GamePosition &position, const std::array<int
         finalScores[player.id()] = player.score();
 
     if (playedOut && !lastMove.tiles().empty()) {
-        log << '>' << nickname(lastPlayer) << ": (" << visible(lastMove.tiles()) << ") +"
+        log << '>' << nickname(lastPlayer, engineId) << ": (" << visible(lastMove.tiles()) << ") +"
             << finalScores[lastPlayer] - turnScores[lastPlayer] << ' ' << finalScores[lastPlayer] << '\n';
     }
     for (const auto &player : position.players()) {
         const int id = player.id();
-        if (playedOut && id == lastPlayer) continue;
-        // Quackle credits twice the deadwood on a play-out but leaves the other score unchanged.
-        if (playedOut) finalScores[id] -= player.rack().score();
+        if (playedOut) break;
         const int delta = finalScores[id] - turnScores[id];
         if (delta < 0) {
             const auto rack = visible(player.rack().alphaTiles());
-            log << '>' << nickname(id) << ": " << rack << " (" << rack << ") "
+            log << '>' << nickname(id, engineId) << ": " << rack << " (" << rack << ") "
                 << delta << ' ' << finalScores[id] << '\n';
         }
     }
@@ -131,7 +148,7 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
     data.strategyParameters()->initialize(lexicon);
     data.seedRandomNumbers(seed);
     TorontoPlayer champion;
-    champion.setThreadCount(3, ThreadQoS::Balanced);
+    champion.setThreadCount(Simulator::recommendedThreadCount(ThreadQoS::Performance), ThreadQoS::Performance);
     const Player engine("Independent Engine", Player::HumanPlayerType, 0);
     const Player quackle(champion.name(), Player::HumanPlayerType, 1);
     PlayerList players;
@@ -140,20 +157,25 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
     Game game;
     game.setPlayers(players);
     game.addPosition();
+    const int engineId = engineStarts ? 0 : 1;
 
     std::ofstream log(path);
     if (!log) throw std::runtime_error("cannot open game log");
     log << "#character-encoding UTF-8\n"
         << "#player1 " << (engineStarts ? "Engine Independent Engine" : "Quackle " + champion.name()) << '\n'
         << "#player2 " << (engineStarts ? "Quackle " + champion.name() : "Engine Independent Engine") << '\n'
-        << "#description " << lexicon << "; seed " << seed << '\n';
+        << "#description " << lexicon << "; seed " << seed << "; NASPA rules\n"
+        << "#note Quackle player=TorontoPlayer id=" << champion.id()
+        << " budget_s=" << champion.parameters().secondsPerTurn << " threads=" << champion.threadCount()
+        << " qos=performance gaddag=loaded gaddag_nodes=" << data.lexiconParameters()->gaddagNodeCount()
+        << " lexicon_hash=" << data.lexiconParameters()->hashString(false) << std::endl;
     std::array<int, 2> finalTurnScores{};
     int turns = 0;
     while (!game.currentPosition().gameOver()) {
         if (++turns > 200) throw std::runtime_error("game failed to finish within 200 turns");
         auto &position = game.currentPosition();
         const Player player = position.currentPlayer();
-        Move move = player.id() == 0 ? askEngine(position) : opponentMove(champion, position);
+        Move move = player.id() == engineId ? askEngine(position) : opponentMove(champion, position, turns, log);
         const int validity = position.validateMove(move);
         const int refereeScore = position.calculateScore(move);
         if (validity || move.score != refereeScore)
@@ -161,13 +183,13 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
                 " flags=" + std::to_string(validity) + " move score=" + std::to_string(move.score) +
                 " referee score=" + std::to_string(refereeScore));
         finalTurnScores[player.id()] = player.score() + move.effectiveScore();
-        log << '>' << nickname(player.id()) << ": " << visible(player.rack().alphaTiles())
+        log << '>' << nickname(player.id(), engineId) << ": " << visible(player.rack().alphaTiles())
             << ' ' << move.toString() << " +" << move.effectiveScore() << ' ' << finalTurnScores[player.id()] << std::endl;
         game.commitMove(move);
     }
-    const auto finalScores = finishGame(game.currentPosition(), finalTurnScores, log);
+    const auto finalScores = finishGame(game.currentPosition(), finalTurnScores, engineId, log);
     if (!log) throw std::runtime_error("cannot write game log");
-    std::cout << "RESULT " << finalScores[0] << ' ' << finalScores[1] << ' ' << turns << std::endl;
+    std::cout << "RESULT " << finalScores[engineId] << ' ' << finalScores[1 - engineId] << ' ' << turns << std::endl;
 }
 } // namespace
 
@@ -188,7 +210,8 @@ int main(int argc, char **argv) {
             exportWords(dictionary, 1, "");
         } else {
             const auto gaddag = std::string(argv[1]) + "/lexica/" + lexicon + ".gaddag";
-            if (std::ifstream(gaddag)) dictionary.loadGaddag(gaddag);
+            dictionary.loadGaddag(gaddag);
+            if (!dictionary.hasGaddag()) throw std::runtime_error("matching GADDAG required for benchmark");
             run(data, lexicon, std::stoul(argv[3]), std::string(argv[4]) == "1", argv[5]);
         }
     } catch (const std::exception &error) {

@@ -6,19 +6,28 @@ Quackle supplies the opponent, administers the board and tile draws, and verifie
 
 ## Build and run
 
-Requirements: CMake (for headless libquackle), Make, a C++20 compiler, and Python 3. No Qt is needed. From this repository:
+Requirements: Linux, CMake, Make, a C++20 compiler, Python 3, and Qt 5 Core development files for Quackle's `makegaddag`. The refereeing executable itself does not need Qt. From this repository:
 
 ```sh
 git clone https://github.com/quackle/quackle ../quackle
 git -C ../quackle checkout c2f6538287d078bf131d6e8dbe367e81ba2e6094
+patch -d ../quackle -p1 < quackle-audit.patch
 cmake -S ../quackle -B ../quackle/build -DCMAKE_BUILD_TYPE=Release
 cmake --build ../quackle/build -j4
 make -j2 all build/nwl23.txt
+cmake -S ../quackle/quacker -B ../quackle/build-qt -DCMAKE_BUILD_TYPE=Release -DQT_VERSION=5
+cmake --build ../quackle/build-qt --target makegaddag -j4
+(cd ../quackle/build-qt && ./makegaddag/makegaddag --alphabet=english \
+  -f ../../scrabble-engine/build/nwl23.txt -o ../data/lexica/nwl23.gaddag)
 make test
-python3 batch.py --seed 1 --games 2 --jobs 2
+python3 batch.py --seed 3 --games 1 --out games/replay
 ```
 
-Use `--out` for a separate directory when replaying a seed. Odd seeds start with the independent engine and even seeds start with Quackle. The seed controls referee tile randomness; Quackle's timed multithreaded search does not guarantee identical results on replay. The runner leaves a GCG transcript and result for each completed game and reports average point spread as engine score minus Quackle score. The opponent uses its default Championship Player search budget, with three simulation threads per game. A game can take several minutes. The optional `--samples` controls our engine's lookahead sample count (default 12; 0 plays the static heuristic).
+Use `--out` for a separate directory when replaying a seed. The runner plays one game at a time, with the independent engine starting on odd seeds and Quackle starting on even seeds. The seed controls referee tile randomness; Quackle's timed multithreaded search does not guarantee identical results on replay. The optional `--samples` controls our engine's lookahead sample count (default 12; 0 plays the static heuristic).
+
+For NWL23, the runner uses [NASPA Rules V.A, V.B and V.G](https://www.scrabbleplayers.org/rules/player-rules-20170120.pdf): the player going out receives twice the other rack's value without a separate deduction; at the six-zero ending each player loses their own rack value. Passes, exchanges and challenge losses count toward six; a legal placement resets the count, even if it scores zero. Both players' submissions are adjudicated immediately, so the match has no discretionary challenges or human tournament clock.
+
+Each GCG records the loaded GADDAG, player settings, and actual Quackle search effort by turn. The opponent uses the unmodified Championship Player candidate policy and its 66-second budget with Quackle's recommended performance worker count. The budget is not a minimum: Quackle returns early if it finishes its built-in candidate/iteration policy. Search notes count completed Monte Carlo candidate playouts (including pre-endgame's initial simulations), initial and simulated midgame candidates, pre-endgame candidate/rack cases, endgame candidates, and committed endgame plies. `max_simulation_plies=1001` is Quackle's play-to-completion horizon, not a count of played turns. The batch prints the average point spread (engine score minus Quackle score).
 
 ## Engine protocol
 

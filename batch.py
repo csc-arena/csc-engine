@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+import fcntl
 from pathlib import Path
 import subprocess
 
@@ -47,20 +47,21 @@ def main():
     parser.add_argument("--words", type=Path, default=Path("build/nwl23.txt"))
     parser.add_argument("--samples", type=int, default=12)
     parser.add_argument("--games", type=int, default=1)
-    parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--seed", type=int, default=1, help="first game seed; subsequent seeds increment by one")
     parser.add_argument("--out", type=Path, default=Path("games"))
     args = parser.parse_args()
-    if args.games < 1 or args.jobs < 1 or args.samples < 0:
-        parser.error("games and jobs must be positive; samples must be nonnegative")
+    if args.games < 1 or args.samples < 0:
+        parser.error("games must be positive; samples must be nonnegative")
     args.out.mkdir(parents=True, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [
-            pool.submit(game, args.data, args.lexicon, args.words, args.samples, args.out,
-                        args.seed + i, (args.seed + i) % 2 == 1)
-            for i in range(args.games)
+    with Path("build/batch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("another benchmark batch is running")
+        spreads = [
+            game(args.data, args.lexicon, args.words, args.samples, args.out, seed, seed % 2 == 1)
+            for seed in range(args.seed, args.seed + args.games)
         ]
-        spreads = [future.result() for future in futures]
     print(f"Batch: {len(spreads)} games, {sum(s > 0 for s in spreads)} wins, "
           f"{sum(s == 0 for s in spreads)} ties, average spread {sum(spreads) / len(spreads):+.2f}")
 
