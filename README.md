@@ -2,7 +2,7 @@
 
 A C++20 Scrabble player and a headless match runner for Quackle's **Championship Player** (`TorontoPlayer`). The player does not link Quackle. It reads an uppercase word list and chooses moves with its own trie-based move generation, crossword scoring, rack-leave heuristic, and sampled two-reply lookahead. Endgame racks are inferred from the unseen tiles once the bag is empty.
 
-Quackle supplies the opponent, administers the board and tile draws, and verifies the submitted move and score without returning alternatives or allowing retries. The runner gives the engine only the standard board, its rack, bag size, and the combined unseen tile multiset. The opponent's actual rack, bag order, move candidates and evaluations are not inputs. NWL23 is the only shared playing data: the match runner exports bare words from the same dictionary Quackle uses, with no frequency, playability, or strategy data.
+Quackle supplies the opponent, administers the board and tile draws, and verifies the submitted move and score without returning alternatives or allowing retries. The runner gives the engine only the standard board, its rack, bag size, and the combined unseen tile multiset. The opponent's actual rack, bag order, move candidates and evaluations are not inputs. The lexicon is the only shared playing data: the match runner exports bare words from the same dictionary Quackle uses, with no frequency, playability, or strategy data.
 
 ## Build and run
 
