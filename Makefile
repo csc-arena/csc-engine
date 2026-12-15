@@ -15,8 +15,8 @@ build/engine: engine.cpp | build
 build/referee: referee.cpp $(QUACKLE_LIB) $(QUACKLE)/searchaudit.h $(QUACKLE)/test/trademarkedboards.cpp | build
 	$(CXX) $(CXXFLAGS) -std=c++20 -I$(QUACKLE) $< $(QUACKLE)/test/trademarkedboards.cpp $(QUACKLE_LIB) -pthread -o $@
 
-build/nwl23.txt: build/referee $(QUACKLE_DATA)/lexica/nwl23.dawg
-	$< $(QUACKLE_DATA) nwl23 --words > $@.tmp
+build/%.txt: build/referee $(QUACKLE_DATA)/lexica/%.dawg
+	$< $(QUACKLE_DATA) $* --words > $@.tmp
 	mv $@.tmp $@
 
 build/test-engine: engine_test.cpp engine.cpp | build

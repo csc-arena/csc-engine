@@ -32,6 +32,16 @@ int main() {
     assert((finishGame(position, turnScores, 0, log) == std::array{439, 411}));
     assert(log.str() == ">Quackle: (T) +2 411\n");
 
+    data.parameters()->setTransferUnplayedTilePoints(true);
+    GamePosition wespa(players);
+    wespa.setCurrentPlayer(1);
+    wespa.setBag(Bag(LetterString{}));
+    wespa.setMoveMade(move);
+    wespa.incrementTurn();
+    log.str("");
+    assert((finishGame(wespa, turnScores, 0, log) == std::array{438, 410}));
+    assert(log.str() == ">Quackle: (T) +1 410\n>Engine: T (T) -1 438\n");
+
     players[1].setScore(turnScores[1]);
     GamePosition passedOut(players);
     passedOut.setCurrentPlayer(1);

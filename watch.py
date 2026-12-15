@@ -85,6 +85,7 @@ def main():
         print(f"Watch seed {seed} at http://127.0.0.1:{server.server_port}/", flush=True)
         process = subprocess.Popen([
             "python3", "batch.py", "--seed", str(seed), "--out", str(output),
+            "--lexicon", "nwl23",
             "--spectator", str(frame), "--pause-ms", str(args.pause_ms),
         ])
         try:

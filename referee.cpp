@@ -1,5 +1,6 @@
 #include "datamanager.h"
 #include "game.h"
+#include "gameparameters.h"
 #include "lexiconparameters.h"
 #include "preendgame.h"
 #include "resolvent.h"
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
@@ -138,7 +140,6 @@ std::array<int, 2> finishGame(const GamePosition &position, const std::array<int
     }
     for (const auto &player : position.players()) {
         const int id = player.id();
-        if (playedOut) break;
         const int delta = finalScores[id] - turnScores[id];
         if (delta < 0) {
             const auto rack = visible(player.rack().alphaTiles());
@@ -183,10 +184,14 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
 
     std::ofstream log(path);
     if (!log) throw std::runtime_error("cannot open game log");
+    const char *rules = data.parameters()->transferUnplayedTilePoints() ? "WESPA" : "NASPA";
     log << "#character-encoding UTF-8\n"
         << "#player1 " << (engineStarts ? "Engine Independent Engine" : "Quackle " + champion.name()) << '\n'
         << "#player2 " << (engineStarts ? "Quackle " + champion.name() : "Engine Independent Engine") << '\n'
-        << "#description " << lexicon << "; seed " << seed << "; NASPA rules\n"
+        << "#description " << lexicon << "; seed " << seed << "; " << rules
+        << " rules; starter " << nickname(0, engineId) << '\n'
+        << "#note Opening racks seat1=" << visible(game.currentPosition().players()[0].rack().alphaTiles())
+        << " seat2=" << visible(game.currentPosition().players()[1].rack().alphaTiles()) << '\n'
         << "#note Quackle player=TorontoPlayer id=" << champion.id()
         << " budget_s=" << champion.parameters().secondsPerTurn << " threads=" << champion.threadCount()
         << " qos=performance gaddag=loaded gaddag_nodes=" << data.lexiconParameters()->gaddagNodeCount()
@@ -199,7 +204,10 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
         if (++turns > 200) throw std::runtime_error("game failed to finish within 200 turns");
         auto &position = game.currentPosition();
         const Player player = position.currentPlayer();
-        Move move = player.id() == engineId ? askEngine(position) : opponentMove(champion, position, turns, log);
+        // Keep Quackle's thread-local search RNG separate from the paired tile-draw RNG.
+        Move move = player.id() == engineId ? askEngine(position) : std::async(std::launch::async, [&] {
+            return opponentMove(champion, position, turns, log);
+        }).get();
         const int validity = position.validateMove(move);
         const int refereeScore = position.calculateScore(move);
         if (validity || move.score != refereeScore)
@@ -222,8 +230,8 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
 #ifndef SCRABBLE_REFEREE_TEST
 int main(int argc, char **argv) {
     try {
-        if (argc != 4 && argc != 6 && argc != 8)
-            throw std::runtime_error("usage: referee DATA LEXICON --words | referee DATA LEXICON SEED ENGINE_STARTS LOG [FRAME PAUSE_MS]");
+        if (argc != 4 && argc != 7 && argc != 9)
+            throw std::runtime_error("usage: referee DATA LEXICON --words | referee DATA LEXICON SEED ENGINE_STARTS LOG RULES [FRAME PAUSE_MS]");
         DataManager data;
         data.setBoardParameters(new ScrabbleBoard);
         data.setAppDataDirectory(argv[1]);
@@ -238,10 +246,13 @@ int main(int argc, char **argv) {
             const auto gaddag = std::string(argv[1]) + "/lexica/" + lexicon + ".gaddag";
             dictionary.loadGaddag(gaddag);
             if (!dictionary.hasGaddag()) throw std::runtime_error("matching GADDAG required for benchmark");
-            const int pauseMs = argc == 8 ? std::stoi(argv[7]) : 0;
+            const std::string rules = argv[6];
+            if (rules != "wespa" && rules != "naspa") throw std::runtime_error("rules must be wespa or naspa");
+            data.parameters()->setTransferUnplayedTilePoints(rules == "wespa");
+            const int pauseMs = argc == 9 ? std::stoi(argv[8]) : 0;
             if (pauseMs < 0) throw std::runtime_error("PAUSE_MS must be nonnegative");
             run(data, lexicon, std::stoul(argv[3]), std::string(argv[4]) == "1", argv[5],
-                argc == 8 ? argv[6] : "", pauseMs);
+                argc == 9 ? argv[7] : "", pauseMs);
         }
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
