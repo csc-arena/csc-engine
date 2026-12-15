@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scrabble · Live match</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #142822; color: #fcf2da; font: 16px system-ui, sans-serif; }
+  header, main { max-width: 1220px; margin: auto; }
+  h1 { margin: 0; font: bold clamp(26px, 4vw, 40px) Georgia, serif; }
+  header p { margin: 5px 0 14px; color: #c9ddcf; }
+  #status { padding: 9px 12px; margin-bottom: 12px; border: 1px solid #597364; border-radius: 6px; font-weight: bold; }
+  #status.final { background: #f4d58e; color: #222; }
+  main { display: grid; grid-template-columns: auto minmax(260px, 340px); gap: 20px; align-items: start; }
+  #board { display: grid; gap: 2px; grid-template-columns: 23px repeat(15, 1fr); width: min(100%, calc(100vh - 180px)); }
+  .coord, .cell { display: grid; place-items: center; }
+  .coord { color: #c9ddcf; font-size: 11px; }
+  .cell { aspect-ratio: 1; background: #31574c; border-radius: 3px; font-size: clamp(7px, 1.05vw, 12px); font-weight: 700; }
+  .D { background: #9b4c69; } .T { background: #a94235; }
+  .d { background: #366782; } .t { background: #234994; }
+  .tile { position: relative; color: #292219; background: #f4dfb3; border-radius: 3px; font: bold clamp(11px, 2.05vw, 27px) Georgia, serif; }
+  .cell > .tile { width: 100%; height: 100%; display: grid; place-items: center; }
+  .tile small { position: absolute; right: 8%; bottom: 3%; font: 9px system-ui, sans-serif; }
+  .blank { color: #715497; }
+  .last { outline: 2px solid #ffec75; outline-offset: -2px; background: #ffe883; }
+  .player { background: #213e34; padding: 9px 12px; margin-bottom: 8px; border-radius: 6px; }
+  .score { float: right; font-weight: bold; }
+  .rack { display: flex; gap: 4px; margin-top: 5px; min-height: 26px; }
+  .rack .tile { display: grid; place-items: center; width: 26px; height: 26px; font-size: 17px; }
+  h2 { font-size: 16px; margin: 12px 0 5px; }
+  ol { padding: 0; margin: 0; list-style: none; max-height: max(100px, calc(100vh - 365px)); overflow-y: auto; }
+  li { padding: 5px 2px; border-bottom: 1px solid #385a4c; font-size: 14px; }
+  li small { display: block; color: #c9ddcf; }
+  @media (max-width: 730px) { main { grid-template-columns: 1fr; } #board { width: 100%; } }
+</style>
+<header>
+  <h1>Live Scrabble Match</h1>
+  <p>Independent Engine vs. Quackle Championship Player · NWL23 · NASPA</p>
+  <div id="status" role="status">Waiting for the match…</div>
+</header>
+<main>
+  <div id="board" aria-label="Scrabble board"></div>
+  <aside>
+    <div id="players"></div>
+    <p id="bag"></p>
+    <h2>Move history</h2>
+    <ol id="moves"></ol>
+  </aside>
+</main>
+<script>
+const premiums = [
+  "T..d...T...d..T", ".D...t...t...D.", "..D...d.d...D..", "d..D...d...D..d",
+  "....D.....D....", ".t...t...t...t.", "..d...d.d...d..", "T..d...D...d..T",
+  "..d...d.d...d..", ".t...t...t...t.", "....D.....D....", "d..D...d...D..d",
+  "..D...d.d...D..", ".D...t...t...D.", "T..d...T...d..T",
+];
+const labels = {T: "TW", D: "DW", t: "TL", d: "DL", ".": ""};
+const values = [1,3,3,2,1,4,2,4,1,8,5,1,3,1,1,3,10,1,1,1,1,4,4,8,4,10];
+const board = document.querySelector("#board");
+const status = document.querySelector("#status");
+function element(tag, klass, label) {
+  const item = document.createElement(tag);
+  item.className = klass;
+  if (label !== undefined) item.textContent = label;
+  return item;
+}
+function tile(letter, last = false) {
+  const blank = /[a-z?]/.test(letter);
+  const item = element("span", "tile" + (blank ? " blank" : "") + (last ? " last" : ""), letter.toUpperCase());
+  item.append(element("small", "", blank ? 0 : values[letter.charCodeAt(0) - 65]));
+  return item;
+}
+const cells = [];
+for (let r = -1; r < 15; r++) {
+  for (let c = -1; c < 15; c++) {
+    if (r < 0 || c < 0) {
+      board.append(element("span", "coord", r < 0 ? (c < 0 ? "" : String.fromCharCode(65+c)) : r+1));
+    } else {
+      const premium = premiums[r][c];
+      const cell = element("span", "cell " + (premium === "." ? "" : premium), r === 7 && c === 7 ? "★" : labels[premium]);
+      cells.push(cell);
+      board.append(cell);
+    }
+  }
+}
+function lastSquares(play) {
+  const match = /^(?:(\d+)([A-O])|([A-O])(\d+)) ([A-Za-z.]+)$/.exec(play || "");
+  if (!match) return new Set();
+  const across = Boolean(match[1]);
+  const row = Number(match[1] || match[4]) - 1;
+  const col = (match[2] || match[3]).charCodeAt(0) - 65;
+  return new Set([...match[5]].flatMap((letter, i) =>
+    letter === "." ? [] : [15 * (row + (across ? 0 : i)) + col + (across ? i : 0)]));
+}
+let previous;
+function render(state) {
+  if (state.error) status.textContent = state.error;
+  if (!state.board || previous === state.turn) return;
+  previous = state.turn;
+  const final = state.active === "Final";
+  const [engine, quackle] = state.players;
+  status.className = final ? "final" : "";
+  status.textContent = state.error || (final
+    ? `Final · ${engine.score === quackle.score ? "Tie" : engine.score > quackle.score ? "Engine wins" : "Quackle wins"} · ${engine.score}–${quackle.score}`
+    : `Turn ${state.turn + 1} · ${state.active} to play`);
+  const squares = lastSquares(state.moves.at(-1)?.play);
+  [...state.board.join("")].forEach((letter, i) => {
+    if (letter !== ".") cells[i].replaceChildren(tile(letter, squares.has(i)));
+  });
+  document.querySelector("#players").replaceChildren(...state.players.map(player => {
+    const item = element("div", "player", player.name);
+    const rack = element("div", "rack");
+    rack.append(...[...player.rack].map(letter => tile(letter)));
+    item.append(element("span", "score", player.score), rack);
+    return item;
+  }));
+  document.querySelector("#bag").textContent = `Bag: ${state.bag} tiles`;
+  const moves = document.querySelector("#moves");
+  moves.replaceChildren(...state.moves.map((move, i) => {
+    const item = element("li", "", `${i + 1}. ${move.player} · ${move.play} · +${move.points}`);
+    if (move.search) {
+      const s = move.search;
+      const effort = s.phase === "endgame" ? `${s.endgame_plies} plies`
+        : `${s.simulations} simulations${+s.preendgame_cases ? ` · ${s.preendgame_cases} rack cases` : ""}`;
+      item.append(element("small", "", `${(s.wall_ms / 1000).toFixed(2)} s · ${effort}`));
+    }
+    return item;
+  }));
+  moves.scrollTop = moves.scrollHeight;
+}
+async function poll() {
+  try {
+    const response = await fetch("/state");
+    if (response.ok) render(await response.json());
+  } catch {
+    status.textContent = "Waiting for the match server…";
+  } finally {
+    if (!status.classList.contains("final")) setTimeout(poll, 250);
+  }
+}
+poll();
+</script>
+</html>

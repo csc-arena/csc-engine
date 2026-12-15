@@ -3,7 +3,7 @@ QUACKLE ?= ../quackle
 QUACKLE_DATA ?= $(QUACKLE)/data
 QUACKLE_LIB ?= $(QUACKLE)/build/libquackle.a
 
-.PHONY: all test clean
+.PHONY: all test clean watch
 all: build/engine build/referee
 
 build:
@@ -28,6 +28,10 @@ build/test-referee: referee_test.cpp referee.cpp $(QUACKLE_LIB) $(QUACKLE)/searc
 test: build/test-engine build/test-referee
 	build/test-engine
 	build/test-referee
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest watch_test
+
+watch: all build/nwl23.txt
+	python3 watch.py $(WATCH_ARGS)
 
 clean:
 	rm -r build

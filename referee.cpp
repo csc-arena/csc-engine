@@ -11,9 +11,11 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace Quackle;
@@ -37,22 +39,26 @@ std::string visible(const Tiles &tiles) {
     return QUACKLE_ALPHABET_PARAMETERS->userVisible(tiles);
 }
 
+void writeBoard(std::ostream &out, const Board &board) {
+    for (int row = 0; row < 15; ++row) {
+        for (int col = 0; col < 15; ++col) {
+            const auto code = board.letter(row, col);
+            if (!QUACKLE_ALPHABET_PARAMETERS->isSomeLetter(code)) out << '.';
+            else {
+                const char letter = 'A' + QUACKLE_ALPHABET_PARAMETERS->clearBlankness(code) - QUACKLE_FIRST_LETTER;
+                out << (board.isBlank(row, col) ? char(std::tolower(letter)) : letter);
+            }
+        }
+        out << '\n';
+    }
+}
+
 Move askEngine(const GamePosition &position) {
     std::cout << position.bag().size() << ' ' << visible(position.currentPlayer().rack().tiles()) << ' ';
     auto unseen = visible(position.unseenBag().tiles());
     std::sort(unseen.begin(), unseen.end());
     std::cout << (unseen.empty() ? "-" : unseen) << '\n';
-    for (int row = 0; row < 15; ++row) {
-        for (int col = 0; col < 15; ++col) {
-            const auto code = position.board().letter(row, col);
-            if (!QUACKLE_ALPHABET_PARAMETERS->isSomeLetter(code)) std::cout << '.';
-            else {
-                const char letter = 'A' + QUACKLE_ALPHABET_PARAMETERS->clearBlankness(code) - QUACKLE_FIRST_LETTER;
-                std::cout << (position.board().isBlank(row, col) ? char(std::tolower(letter)) : letter);
-            }
-        }
-        std::cout << '\n';
-    }
+    writeBoard(std::cout, position.board());
     std::cout.flush();
     char action, direction;
     int row, col, score;
@@ -143,7 +149,23 @@ std::array<int, 2> finishGame(const GamePosition &position, const std::array<int
     return finalScores;
 }
 
-void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engineStarts, const char *path) {
+void publish(const std::string &path, const GamePosition &position, int engineId, int turns,
+             const std::array<int, 2> &scores) {
+    if (path.empty()) return;
+    const auto temporary = path + ".tmp";
+    std::ofstream frame(temporary);
+    frame << turns << ' ' << position.bag().size() << ' '
+          << (position.gameOver() ? "Final" : nickname(position.currentPlayer().id(), engineId)) << '\n';
+    for (const int id : {engineId, 1 - engineId})
+        frame << scores[id] << ' ' << visible(position.players()[id].rack().alphaTiles()) << '\n';
+    writeBoard(frame, position.board());
+    frame.close();
+    if (!frame) throw std::runtime_error("cannot write spectator state");
+    std::filesystem::rename(temporary, path);
+}
+
+void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engineStarts, const char *path,
+         const std::string &spectator, int pauseMs) {
     data.setBackupLexicon("default_english");
     data.strategyParameters()->initialize(lexicon);
     data.seedRandomNumbers(seed);
@@ -172,6 +194,8 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
     std::array<int, 2> finalTurnScores{};
     int turns = 0;
     while (!game.currentPosition().gameOver()) {
+        publish(spectator, game.currentPosition(), engineId, turns, finalTurnScores);
+        if (pauseMs) std::this_thread::sleep_for(std::chrono::milliseconds(pauseMs));
         if (++turns > 200) throw std::runtime_error("game failed to finish within 200 turns");
         auto &position = game.currentPosition();
         const Player player = position.currentPlayer();
@@ -188,7 +212,9 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
         game.commitMove(move);
     }
     const auto finalScores = finishGame(game.currentPosition(), finalTurnScores, engineId, log);
+    log.flush();
     if (!log) throw std::runtime_error("cannot write game log");
+    publish(spectator, game.currentPosition(), engineId, turns, finalScores);
     std::cout << "RESULT " << finalScores[engineId] << ' ' << finalScores[1 - engineId] << ' ' << turns << std::endl;
 }
 } // namespace
@@ -196,8 +222,8 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
 #ifndef SCRABBLE_REFEREE_TEST
 int main(int argc, char **argv) {
     try {
-        if (argc != 4 && argc != 6)
-            throw std::runtime_error("usage: referee DATA LEXICON --words | referee DATA LEXICON SEED ENGINE_STARTS LOG");
+        if (argc != 4 && argc != 6 && argc != 8)
+            throw std::runtime_error("usage: referee DATA LEXICON --words | referee DATA LEXICON SEED ENGINE_STARTS LOG [FRAME PAUSE_MS]");
         DataManager data;
         data.setBoardParameters(new ScrabbleBoard);
         data.setAppDataDirectory(argv[1]);
@@ -212,7 +238,10 @@ int main(int argc, char **argv) {
             const auto gaddag = std::string(argv[1]) + "/lexica/" + lexicon + ".gaddag";
             dictionary.loadGaddag(gaddag);
             if (!dictionary.hasGaddag()) throw std::runtime_error("matching GADDAG required for benchmark");
-            run(data, lexicon, std::stoul(argv[3]), std::string(argv[4]) == "1", argv[5]);
+            const int pauseMs = argc == 8 ? std::stoi(argv[7]) : 0;
+            if (pauseMs < 0) throw std::runtime_error("PAUSE_MS must be nonnegative");
+            run(data, lexicon, std::stoul(argv[3]), std::string(argv[4]) == "1", argv[5],
+                argc == 8 ? argv[6] : "", pauseMs);
         }
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

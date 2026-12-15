@@ -29,6 +29,10 @@ For NWL23, the runner uses [NASPA Rules V.A, V.B and V.G](https://www.scrabblepl
 
 Each GCG records the loaded GADDAG, player settings, and actual Quackle search effort by turn. The opponent uses the unmodified Championship Player candidate policy and its 66-second budget with Quackle's recommended performance worker count. The budget is not a minimum: Quackle returns early if it finishes its built-in candidate/iteration policy. Search notes count completed Monte Carlo candidate playouts (including pre-endgame's initial simulations), initial and simulated midgame candidates, pre-endgame candidate/rack cases, endgame candidates, and committed endgame plies. `max_simulation_plies=1001` is Quackle's play-to-completion horizon, not a count of played turns. The batch prints the average point spread (engine score minus Quackle score).
 
+## Watch a live match
+
+From this repository, run `make watch` and open http://127.0.0.1:8765/ on the VM. This starts one audited game on the first unused live-game seed (starting at 4), with a brief pause between moves so the board is easy to follow. To choose a specific seed or port, run `make watch WATCH_ARGS="--seed 12 --port 8766"`. The browser remains on the final score until the server is stopped. Game records and the latest spectator frame are saved under `games/live/`. Spectator data goes only to the loopback server, not into the engine's move protocol.
+
 ## Engine protocol
 
 Invoke `build/engine WORD_LIST SAMPLES`. Send one line with bag count, rack tiles, and unseen tiles (use `-` for an empty unseen set), followed by 15 lines of 15 board characters. A dot is empty, uppercase denotes a regular tile, and lowercase denotes a blank with the given assignment. A rack or unseen blank is `?`.
