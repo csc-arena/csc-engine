@@ -1,0 +1,175 @@
+#include "datamanager.h"
+#include "game.h"
+#include "lexiconparameters.h"
+#include "resolvent.h"
+#include "strategyparameters.h"
+#include "test/trademarkedboards.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace Quackle;
+
+void exportWords(const LexiconParameters &lexicon, unsigned index, const std::string &prefix) {
+    for (;; ++index) {
+        unsigned child;
+        Letter code;
+        bool terminal, last, british;
+        int playability;
+        lexicon.dawgAt(index, child, code, terminal, last, british, playability);
+        const auto word = prefix + char('A' + code - QUACKLE_FIRST_LETTER);
+        if (terminal) std::cout << word << '\n';
+        if (child) exportWords(lexicon, child, word);
+        if (last) return;
+    }
+}
+
+template <typename Tiles>
+std::string visible(const Tiles &tiles) {
+    return QUACKLE_ALPHABET_PARAMETERS->userVisible(tiles);
+}
+
+Move askEngine(const GamePosition &position) {
+    std::cout << position.bag().size() << ' ' << visible(position.currentPlayer().rack().tiles()) << ' ';
+    auto unseen = visible(position.unseenBag().tiles());
+    std::sort(unseen.begin(), unseen.end());
+    std::cout << (unseen.empty() ? "-" : unseen) << '\n';
+    for (int row = 0; row < 15; ++row) {
+        for (int col = 0; col < 15; ++col) {
+            const auto code = position.board().letter(row, col);
+            if (!QUACKLE_ALPHABET_PARAMETERS->isSomeLetter(code)) std::cout << '.';
+            else {
+                const char letter = 'A' + QUACKLE_ALPHABET_PARAMETERS->clearBlankness(code) - QUACKLE_FIRST_LETTER;
+                std::cout << (position.board().isBlank(row, col) ? char(std::tolower(letter)) : letter);
+            }
+        }
+        std::cout << '\n';
+    }
+    std::cout.flush();
+    char action, direction;
+    int row, col, score;
+    std::string raw;
+    if (!(std::cin >> action >> row >> col >> direction >> raw >> score))
+        throw std::runtime_error("engine did not return a move");
+    LetterString tiles;
+    Move move = Move::createPassMove();
+    if (action == 'M' || action == 'X') {
+        for (const char c : raw) {
+            if (c == '.' && action == 'M') tiles += QUACKLE_PLAYED_THRU_MARK;
+            else if (c == '?' && action == 'X') tiles += QUACKLE_BLANK_MARK;
+            else if (c >= 'A' && c <= 'Z') tiles += c - 'A' + QUACKLE_FIRST_LETTER;
+            else if (c >= 'a' && c <= 'z' && action == 'M')
+                tiles += QUACKLE_ALPHABET_PARAMETERS->setBlankness(c - 'a' + QUACKLE_FIRST_LETTER);
+            else throw std::runtime_error("invalid engine tile");
+        }
+        if (action == 'X') move = Move::createExchangeMove(tiles, false);
+        else {
+            const bool horizontal = direction == 'H';
+            if ((!horizontal && direction != 'V') || row < 0 || col < 0 || row >= 15 || col >= 15 ||
+                tiles.size() > static_cast<std::size_t>(15 - (horizontal ? col : row)))
+                throw std::runtime_error("placement is outside the board");
+            move = Move::createPlaceMove(row, col, horizontal, tiles);
+        }
+    } else if (action != 'P') throw std::runtime_error("unknown engine action");
+    move.score = score;
+    return move;
+}
+
+class NullOutput : public std::streambuf {
+    int overflow(int ch) override { return traits_type::not_eof(ch); }
+};
+
+Move opponentMove(TorontoPlayer &champion, const GamePosition &position) {
+    NullOutput sink;
+    struct RestoreOutput {
+        std::streambuf *previous;
+        ~RestoreOutput() { std::cout.rdbuf(previous); }
+    } restore{std::cout.rdbuf(&sink)};
+    champion.setPosition(position);
+    return champion.move();
+}
+
+void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engineStarts, const char *path) {
+    data.setBackupLexicon("default_english");
+    data.strategyParameters()->initialize(lexicon);
+    data.seedRandomNumbers(seed);
+    TorontoPlayer champion;
+    champion.setThreadCount(3, ThreadQoS::Balanced);
+    const Player engine("Independent Engine", Player::HumanPlayerType, 0);
+    const Player quackle(champion.name(), Player::HumanPlayerType, 1);
+    PlayerList players;
+    players.push_back(engineStarts ? engine : quackle);
+    players.push_back(engineStarts ? quackle : engine);
+    Game game;
+    game.setPlayers(players);
+    game.addPosition();
+
+    std::ofstream log(path);
+    if (!log) throw std::runtime_error("cannot open game log");
+    log << "#character-encoding UTF-8\n"
+        << "#player1 " << (engineStarts ? "Engine Independent Engine" : "Quackle " + champion.name()) << '\n'
+        << "#player2 " << (engineStarts ? "Quackle " + champion.name() : "Engine Independent Engine") << '\n'
+        << "#description " << lexicon << "; seed " << seed << '\n';
+    int finalTurnScores[2]{};
+    int turns = 0;
+    while (!game.currentPosition().gameOver()) {
+        if (++turns > 200) throw std::runtime_error("game failed to finish within 200 turns");
+        auto &position = game.currentPosition();
+        const Player player = position.currentPlayer();
+        Move move = player.id() == 0 ? askEngine(position) : opponentMove(champion, position);
+        const int validity = position.validateMove(move);
+        const int refereeScore = position.calculateScore(move);
+        if (validity || move.score != refereeScore)
+            throw std::runtime_error("invalid move by " + player.name() + ": " + move.toString() +
+                " flags=" + std::to_string(validity) + " move score=" + std::to_string(move.score) +
+                " referee score=" + std::to_string(refereeScore));
+        finalTurnScores[player.id()] = player.score() + move.effectiveScore();
+        log << (player.id() == 0 ? ">Engine: " : ">Quackle: ") << visible(player.rack().alphaTiles())
+            << ' ' << move.toString() << " +" << move.effectiveScore() << ' ' << finalTurnScores[player.id()] << std::endl;
+        game.commitMove(move);
+    }
+    const auto &position = game.currentPosition();
+    int finalScores[2]{};
+    for (const auto &player : position.endgameAdjustedScores()) {
+        const int id = player.id();
+        finalScores[id] = player.score();
+        const int delta = finalScores[id] - finalTurnScores[id];
+        if (delta) {
+            auto rack = delta > 0 ? visible(position.moveMade().tiles()) : visible(player.rack().alphaTiles());
+            log << (id == 0 ? ">Engine: " : ">Quackle: ") << "(" << rack << ") "
+                << (delta > 0 ? "+" : "") << delta << ' ' << finalScores[id] << '\n';
+        }
+    }
+    if (!log) throw std::runtime_error("cannot write game log");
+    std::cout << "RESULT " << finalScores[0] << ' ' << finalScores[1] << ' ' << turns << std::endl;
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    try {
+        if (argc != 4 && argc != 6)
+            throw std::runtime_error("usage: referee DATA LEXICON --words | referee DATA LEXICON SEED ENGINE_STARTS LOG");
+        DataManager data;
+        data.setBoardParameters(new ScrabbleBoard);
+        data.setAppDataDirectory(argv[1]);
+        const std::string lexicon = argv[2];
+        auto &dictionary = *data.lexiconParameters();
+        dictionary.loadDawg(std::string(argv[1]) + "/lexica/" + lexicon + ".dawg");
+        if (!dictionary.hasDawg()) throw std::runtime_error("lexicon failed to load");
+        if (argc == 4) {
+            if (std::string(argv[3]) != "--words") throw std::runtime_error("expected --words");
+            exportWords(dictionary, 1, "");
+        } else {
+            const auto gaddag = std::string(argv[1]) + "/lexica/" + lexicon + ".gaddag";
+            if (std::ifstream(gaddag)) dictionary.loadGaddag(gaddag);
+            run(data, lexicon, std::stoul(argv[3]), std::string(argv[4]) == "1", argv[5]);
+        }
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
