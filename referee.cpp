@@ -6,6 +6,7 @@
 #include "test/trademarkedboards.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <fstream>
 #include <iostream>
@@ -93,6 +94,38 @@ Move opponentMove(TorontoPlayer &champion, const GamePosition &position) {
     return champion.move();
 }
 
+const char *nickname(int id) {
+    return id == 0 ? "Engine" : "Quackle";
+}
+
+std::array<int, 2> finishGame(const GamePosition &position, const std::array<int, 2> &turnScores,
+                              std::ostream &log) {
+    const int lastPlayer = position.currentPlayer().id();
+    const auto &lastMove = position.moveMade();
+    const bool playedOut = position.bag().empty() && position.currentPlayer().rack().empty();
+    std::array<int, 2> finalScores{};
+    for (const auto &player : position.endgameAdjustedScores())
+        finalScores[player.id()] = player.score();
+
+    if (playedOut && !lastMove.tiles().empty()) {
+        log << '>' << nickname(lastPlayer) << ": (" << visible(lastMove.tiles()) << ") +"
+            << finalScores[lastPlayer] - turnScores[lastPlayer] << ' ' << finalScores[lastPlayer] << '\n';
+    }
+    for (const auto &player : position.players()) {
+        const int id = player.id();
+        if (playedOut && id == lastPlayer) continue;
+        // Quackle credits twice the deadwood on a play-out but leaves the other score unchanged.
+        if (playedOut) finalScores[id] -= player.rack().score();
+        const int delta = finalScores[id] - turnScores[id];
+        if (delta < 0) {
+            const auto rack = visible(player.rack().alphaTiles());
+            log << '>' << nickname(id) << ": " << rack << " (" << rack << ") "
+                << delta << ' ' << finalScores[id] << '\n';
+        }
+    }
+    return finalScores;
+}
+
 void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engineStarts, const char *path) {
     data.setBackupLexicon("default_english");
     data.strategyParameters()->initialize(lexicon);
@@ -114,7 +147,7 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
         << "#player1 " << (engineStarts ? "Engine Independent Engine" : "Quackle " + champion.name()) << '\n'
         << "#player2 " << (engineStarts ? "Quackle " + champion.name() : "Engine Independent Engine") << '\n'
         << "#description " << lexicon << "; seed " << seed << '\n';
-    int finalTurnScores[2]{};
+    std::array<int, 2> finalTurnScores{};
     int turns = 0;
     while (!game.currentPosition().gameOver()) {
         if (++turns > 200) throw std::runtime_error("game failed to finish within 200 turns");
@@ -128,27 +161,17 @@ void run(DataManager &data, const std::string &lexicon, unsigned seed, bool engi
                 " flags=" + std::to_string(validity) + " move score=" + std::to_string(move.score) +
                 " referee score=" + std::to_string(refereeScore));
         finalTurnScores[player.id()] = player.score() + move.effectiveScore();
-        log << (player.id() == 0 ? ">Engine: " : ">Quackle: ") << visible(player.rack().alphaTiles())
+        log << '>' << nickname(player.id()) << ": " << visible(player.rack().alphaTiles())
             << ' ' << move.toString() << " +" << move.effectiveScore() << ' ' << finalTurnScores[player.id()] << std::endl;
         game.commitMove(move);
     }
-    const auto &position = game.currentPosition();
-    int finalScores[2]{};
-    for (const auto &player : position.endgameAdjustedScores()) {
-        const int id = player.id();
-        finalScores[id] = player.score();
-        const int delta = finalScores[id] - finalTurnScores[id];
-        if (delta) {
-            auto rack = delta > 0 ? visible(position.moveMade().tiles()) : visible(player.rack().alphaTiles());
-            log << (id == 0 ? ">Engine: " : ">Quackle: ") << "(" << rack << ") "
-                << (delta > 0 ? "+" : "") << delta << ' ' << finalScores[id] << '\n';
-        }
-    }
+    const auto finalScores = finishGame(game.currentPosition(), finalTurnScores, log);
     if (!log) throw std::runtime_error("cannot write game log");
     std::cout << "RESULT " << finalScores[0] << ' ' << finalScores[1] << ' ' << turns << std::endl;
 }
 } // namespace
 
+#ifndef SCRABBLE_REFEREE_TEST
 int main(int argc, char **argv) {
     try {
         if (argc != 4 && argc != 6)
@@ -173,3 +196,4 @@ int main(int argc, char **argv) {
         return 1;
     }
 }
+#endif
