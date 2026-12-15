@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
@@ -292,58 +293,70 @@ int rackSize(const Rack &rack) {
     return size;
 }
 
+void drawTiles(Rack &rack, std::string &pool, int &draw, const Move &move, std::mt19937 &rng) {
+    if (move.action == 'P') return;
+    while (draw < static_cast<int>(pool.size()) && rackSize(rack) < 7)
+        ++rack[tile(pool[draw++])];
+    if (move.action == 'X') {
+        pool += move.tiles;
+        std::shuffle(pool.begin() + draw, pool.end(), rng);
+    }
+}
+
 Move choose(const Dictionary &dict, const Board &board, const Rack &rack, const std::string &unseen,
             int bag, int samples, std::mt19937 &rng) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     auto candidates = Generator(dict, board, rack, bag, bag == 0 ? tilePoints(rackOf(unseen)) : 0,
-                                samples ? 10 : 1).generate();
+                                samples ? 24 : 1).generate();
     if (!samples || candidates.size() == 1) return candidates.front();
     const int opponentSize = static_cast<int>(unseen.size()) - bag;
     std::vector<double> total(candidates.size());
     std::vector<Board> boards;
     for (const auto &candidate : candidates) boards.push_back(candidate.played(board));
+    std::vector<std::size_t> active;
+    for (std::size_t j = 0; j < candidates.size(); ++j) active.push_back(j);
+    const auto rank = [&](std::size_t a, std::size_t b) { return total[a] > total[b]; };
     std::string sampled = unseen;
-    for (int i = 0; i < (bag ? samples : 1); ++i) {
+    for (int64_t i = 0; i < (bag ? 3LL * samples : 1); ++i) {
         if (bag) std::shuffle(sampled.begin(), sampled.end(), rng);
         const Rack opponent = rackOf(std::string_view(sampled).substr(0, opponentSize));
-        for (std::size_t j = 0; j < candidates.size(); ++j) {
+        const auto exchangeSeed = rng();
+        for (std::size_t j : active) {
             const auto &candidate = candidates[j];
             Rack ours = candidate.leave(rack);
-            std::string returned;
             int draw = opponentSize;
             int remaining = bag;
             if (candidate.action == 'M' && rackSize(ours) == 0 && !remaining) {
                 total[j] += candidate.score + 2 * tilePoints(opponent);
                 continue;
             }
-            while (remaining && rackSize(ours) < 7) {
-                ++ours[tile(sampled[draw++])];
-                --remaining;
-            }
-            if (candidate.action == 'X') {
-                returned = candidate.tiles;
-                remaining = bag;
-            }
+            std::string pool = sampled;
+            std::mt19937 exchangeRng(exchangeSeed);
+            drawTiles(ours, pool, draw, candidate, exchangeRng);
+            remaining = static_cast<int>(pool.size()) - draw;
             auto reply = Generator(dict, boards[j], opponent, remaining, tilePoints(ours), 1).generate().front();
             Rack theirLeave = reply.leave(opponent);
             if (reply.action == 'M' && rackSize(theirLeave) == 0 && !remaining) {
                 total[j] += candidate.score - reply.score - 2 * tilePoints(ours);
                 continue;
             }
-            if (reply.action == 'M') {
-                const int consumed = std::min(remaining, opponentSize - rackSize(theirLeave));
-                for (int k = 0; k < consumed; ++k, ++draw) {
-                    const auto offset = static_cast<std::size_t>(draw);
-                    ++theirLeave[tile(offset < sampled.size() ? sampled[offset] : returned[offset - sampled.size()])];
-                }
-                remaining -= consumed;
-            }
+            drawTiles(theirLeave, pool, draw, reply, exchangeRng);
+            remaining = static_cast<int>(pool.size()) - draw;
             auto follow = Generator(dict, reply.played(boards[j]), ours, remaining, tilePoints(theirLeave), 1).generate().front();
-            const double next = bag == 0 ? follow.equity - leaveValue(theirLeave, 0) :
+            const bool goesOut = !remaining && follow.action == 'M' && rackSize(follow.leave(ours)) == 0;
+            const double next = goesOut ? follow.equity :
+                bag == 0 ? follow.equity - leaveValue(theirLeave, 0) :
                 0.72 * follow.equity - 0.42 * leaveValue(theirLeave, bag);
             total[j] += candidate.score - reply.score + next + (bag ? 0.15 * (candidate.equity - candidate.score) : 0);
         }
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        const std::size_t keep = i + 1 == samples ? 10 : i + 1 == 2LL * samples ? 4 : active.size();
+        if (keep < active.size()) {
+            std::stable_sort(active.begin(), active.end(), rank);
+            active.resize(keep);
+        }
     }
-    return candidates[std::max_element(total.begin(), total.end()) - total.begin()];
+    return candidates[*std::min_element(active.begin(), active.end(), rank)];
 }
 } // namespace scrabble
 

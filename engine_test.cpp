@@ -43,5 +43,19 @@ int main() {
     std::mt19937 rng(1);
     const auto sampled = choose(dict, board, rackOf("QQQVVVV"), "AABCSTUVV", 7, 4, rng);
     assert(sampled.action == 'X' || sampled.action == 'P');
+
+    std::string pool = "CDEFGHI";
+    int draw = 0;
+    auto leave = rackOf("AABBBB");
+    Move oneTileExchange;
+    oneTileExchange.action = 'X';
+    oneTileExchange.tiles = "A";
+    drawTiles(leave, pool, draw, oneTileExchange, rng);
+    assert(leave == rackOf("AABBBBC") && draw == 1);
+    auto remaining = pool.substr(draw);
+    std::sort(remaining.begin(), remaining.end());
+    assert(remaining == "ADEFGHI");
+    drawTiles(leave, pool, draw, Move{}, rng);
+    assert(leave == rackOf("AABBBBC") && draw == 1);
     std::cout << "Independent engine tests passed\n";
 }
