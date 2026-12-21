@@ -19,6 +19,10 @@ Invoke `build/engine WORD_LIST SAMPLES`. Send one line with bag count, rack tile
 
 The response is `ACTION ROW COL DIRECTION TILES SCORE`: action `M` (place), `X` (exchange), or `P` (pass), with zero-based coordinates and `H` or `V`. On placement, dots in `TILES` represent already occupied squares, and lowercase is a newly placed blank. Passes use `-` for `TILES`.
 
+## Deploying engine updates
+
+The hosted [csc-play](https://github.com/csc-arena/csc-play) Cloud Run deployment pins `engine.cpp` by commit SHA (`CSC_ENGINE_REF` in `csc-play/Dockerfile`). After merging changes to `engine.cpp` on `main`, update `CSC_ENGINE_REF` in `csc-play/Dockerfile` and re-run the **Deploy to Cloud Run** workflow to ship the new engine binary.
+
 ## Related repositories
 
 - [csc-arena](https://github.com/csc-arena/csc-arena) — paired engine-vs-engine match arena and replay workbench.
