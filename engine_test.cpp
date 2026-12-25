@@ -44,6 +44,11 @@ int main() {
     const auto sampled = choose(dict, board, rackOf("QQQVVVV"), "AABCSTUVV", 7, 4, rng);
     assert(sampled.action == 'X' || sampled.action == 'P');
 
+    const auto started = std::chrono::steady_clock::now();
+    const auto hurried = choose(dict, board, rackOf("ABCSTA?"), "AABCSTUVV", 2, 1000000, rng, 0.05);
+    assert(hurried.action == 'M');
+    assert(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
+
     std::string pool = "CDEFGHI";
     int draw = 0;
     auto leave = rackOf("AABBBB");

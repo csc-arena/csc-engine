@@ -15,7 +15,7 @@ make test
 
 ## Engine protocol
 
-Invoke `build/engine WORD_LIST SAMPLES`. Send one line with bag count, rack tiles, and unseen tiles (use `-` for an empty unseen set), followed by 15 lines of 15 board characters. A dot is empty, uppercase denotes a regular tile, and lowercase denotes a blank with the given assignment. A rack or unseen blank is `?`.
+Invoke `build/engine WORD_LIST SAMPLES [SECONDS]`. The optional `SECONDS` lowers the 30-second lookahead budget for each move (at least one shared sample always completes), so a caller can keep the engine within a game clock. Send one line with bag count, rack tiles, and unseen tiles (use `-` for an empty unseen set), followed by 15 lines of 15 board characters. A dot is empty, uppercase denotes a regular tile, and lowercase denotes a blank with the given assignment. A rack or unseen blank is `?`.
 
 The response is `ACTION ROW COL DIRECTION TILES SCORE`: action `M` (place), `X` (exchange), or `P` (pass), with zero-based coordinates and `H` or `V`. On placement, dots in `TILES` represent already occupied squares, and lowercase is a newly placed blank. Passes use `-` for `TILES`.
 

@@ -303,9 +303,11 @@ void drawTiles(Rack &rack, std::string &pool, int &draw, const Move &move, std::
     }
 }
 
+constexpr double MAX_SECONDS = 30;
+
 Move choose(const Dictionary &dict, const Board &board, const Rack &rack, const std::string &unseen,
-            int bag, int samples, std::mt19937 &rng) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            int bag, int samples, std::mt19937 &rng, double seconds = MAX_SECONDS) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(std::min(seconds, MAX_SECONDS));
     auto candidates = Generator(dict, board, rack, bag, bag == 0 ? tilePoints(rackOf(unseen)) : 0,
                                 samples ? 24 : 1).generate();
     if (!samples || candidates.size() == 1) return candidates.front();
@@ -364,13 +366,15 @@ Move choose(const Dictionary &dict, const Board &board, const Rack &rack, const 
 int main(int argc, char **argv) {
     using namespace scrabble;
     try {
-        if (argc != 3) throw std::runtime_error("usage: engine WORD_LIST SAMPLES");
+        if (argc != 3 && argc != 4) throw std::runtime_error("usage: engine WORD_LIST SAMPLES [SECONDS]");
         std::ifstream input(argv[1]);
         Dictionary dict;
         for (std::string word; input >> word;) dict.add(word);
         if (dict.nodes.size() == 1) throw std::runtime_error("empty or unreadable word list");
         int samples = std::stoi(argv[2]);
         if (samples < 0) throw std::runtime_error("SAMPLES must be nonnegative");
+        const double seconds = argc == 4 ? std::stod(argv[3]) : MAX_SECONDS;
+        if (!(seconds >= 0)) throw std::runtime_error("SECONDS must be nonnegative");
         std::mt19937 rng(915763);
         for (int bag; std::cin >> bag;) {
             std::string rack, unseen;
@@ -380,7 +384,7 @@ int main(int argc, char **argv) {
             for (auto &row : board) std::cin >> row;
             if (!std::cin || !std::all_of(board.begin(), board.end(), [](const auto &row) { return row.size() == N; }) ||
                 bag < 0 || unseen.size() < static_cast<std::size_t>(bag)) throw std::runtime_error("invalid board state");
-            Move move = choose(dict, board, rackOf(rack), unseen, bag, samples, rng);
+            Move move = choose(dict, board, rackOf(rack), unseen, bag, samples, rng, seconds);
             std::cout << move.action << ' ' << move.row << ' ' << move.col << ' ' << (move.horizontal ? 'H' : 'V')
                       << ' ' << (move.tiles.empty() ? "-" : move.tiles) << ' ' << move.score << std::endl;
         }
